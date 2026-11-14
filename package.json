@@ -1,0 +1,28 @@
+{
+  "name": "pokeidle-afk-runner",
+  "version": "1.0.0",
+  "description": "24/7 headless PokeIdle AFK runner optimized for Render Free Tier (512MB RAM, 0.1 CPU)",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "keywords": [
+    "pokeidle",
+    "afk",
+    "puppeteer",
+    "render",
+    "idle-game",
+    "docker"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "puppeteer": "^23.11.1"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

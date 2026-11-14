@@ -1,0 +1,391 @@
+require('dotenv').config();
+const express = require('express');
+const puppeteer = require('puppeteer');
+
+// ==========================================
+// CONFIGURATION & ENVIRONMENT VARIABLES
+// ==========================================
+const PORT = parseInt(process.env.PORT, 10) || 3000;
+const TARGET_URL = process.env.TARGET_URL || 'https://pokeidle.io/app';
+const MEMORY_THRESHOLD_MB = parseInt(process.env.MEMORY_THRESHOLD_MB, 10) || 380;
+const ENABLE_SCREENSHOT = process.env.ENABLE_SCREENSHOT !== 'false';
+const SCREENSHOT_KEY = process.env.SCREENSHOT_KEY || '';
+const GAME_USERNAME = process.env.GAME_USERNAME || '';
+const GAME_PASSWORD = process.env.GAME_PASSWORD || '';
+
+// Parse injected session variables
+let injectedLocalStorage = null;
+if (process.env.LOCAL_STORAGE_JSON) {
+  try {
+    injectedLocalStorage = JSON.parse(process.env.LOCAL_STORAGE_JSON);
+    console.log('[Auth] LOCAL_STORAGE_JSON loaded successfully (' + Object.keys(injectedLocalStorage).length + ' keys).');
+  } catch (err) {
+    console.error('[Auth Error] Failed to parse LOCAL_STORAGE_JSON:', err.message);
+  }
+}
+
+let injectedCookies = null;
+if (process.env.COOKIES_JSON) {
+  try {
+    const rawCookies = JSON.parse(process.env.COOKIES_JSON);
+    injectedCookies = Array.isArray(rawCookies) ? rawCookies : [rawCookies];
+    console.log('[Auth] COOKIES_JSON loaded successfully (' + injectedCookies.length + ' cookies).');
+  } catch (err) {
+    console.error('[Auth Error] Failed to parse COOKIES_JSON:', err.message);
+  }
+}
+
+// 1x1 Transparent PNG buffer used to fulfill image requests without loading heavy assets
+const DUMMY_PNG_BUFFER = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+// ==========================================
+// STATE MANAGEMENT
+// ==========================================
+let browser = null;
+let page = null;
+let isInitializing = false;
+let pageTitle = 'Initializing...';
+let lastPingTime = new Date();
+let totalPings = 0;
+
+// ==========================================
+// PUPPETEER INITIALIZATION
+// ==========================================
+async function launchGameSession() {
+  if (isInitializing) return;
+  isInitializing = true;
+
+  try {
+    if (browser) {
+      console.log('[Browser] Closing previous browser instance...');
+      try {
+        await browser.close();
+      } catch (e) {
+        /* ignore */
+      }
+      browser = null;
+      page = null;
+    }
+
+    console.log('[Browser] Launching Chromium with aggressive low-memory flags...');
+
+    // Flags tuned specifically for Render Free Tier (512 MB RAM / 0.1 CPU)
+    const browserArgs = [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage', // Use /tmp instead of /dev/shm
+      '--disable-gpu',
+      '--disable-software-rasterizer',
+      '--disable-accelerated-2d-canvas',
+      '--no-first-run',
+      '--no-zygote',
+      '--single-process', // Crucial: merges browser & render processes to save ~80-120MB
+      '--disable-background-timer-throttling', // Prevents idle game loop from sleeping
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      '--mute-audio',
+      '--disable-extensions',
+      '--disable-component-update',
+      '--disable-default-apps',
+      '--disable-features=Translate,BackForwardCache,AcceptCHFrame,MediaRouter,OptimizationHints',
+      '--js-flags=--max-old-space-size=256' // Cap V8 heap to prevent OOM
+    ];
+
+    const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH || puppeteer.executablePath();
+
+    browser = await puppeteer.launch({
+      headless: 'new',
+      executablePath,
+      args: browserArgs
+    });
+
+    browser.on('disconnected', () => {
+      console.warn('[Browser] Chromium disconnected or crashed. Scheduling restart...');
+      browser = null;
+      page = null;
+      setTimeout(launchGameSession, 5000);
+    });
+
+    page = await browser.newPage();
+
+    // Set viewport to a small standard size to conserve memory
+    await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 });
+
+    // Enable request interception to block media/heavy assets
+    await page.setRequestInterception(true);
+
+    const BLOCKED_TYPES = new Set(['media', 'font']);
+    const BLOCKED_EXTENSIONS = /\.(mp3|wav|ogg|mp4|webm|woff|woff2|ttf|otf|eot)(\?.*)?$/i;
+
+    page.on('request', (req) => {
+      const type = req.resourceType();
+      const url = req.url();
+
+      if (BLOCKED_TYPES.has(type) || BLOCKED_EXTENSIONS.test(url)) {
+        req.abort('blockedbyclient');
+      } else if (type === 'image') {
+        // Return 1x1 empty png so scripts waiting on img.onload do not block or crash
+        req.respond({
+          status: 200,
+          contentType: 'image/png',
+          body: DUMMY_PNG_BUFFER
+        });
+      } else {
+        req.continue();
+      }
+    });
+
+    // Emulate active tab so game loops (requestAnimationFrame & timers) never sleep
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });
+      Object.defineProperty(document, 'hidden', { get: () => false });
+      window.addEventListener('visibilitychange', (e) => e.stopImmediatePropagation(), true);
+    });
+
+    // Inject session Cookies before navigation (if provided)
+    if (injectedCookies && injectedCookies.length > 0) {
+      console.log('[Auth] Injecting ' + injectedCookies.length + ' cookies...');
+      try {
+        const targetHost = new URL(TARGET_URL).hostname;
+        const normalizedCookies = injectedCookies.map((cookie) => ({
+          ...cookie,
+          domain: cookie.domain || targetHost,
+          path: cookie.path || '/'
+        }));
+        await page.setCookie(...normalizedCookies);
+      } catch (err) {
+        console.error('[Auth Error] Failed to set cookies:', err.message);
+      }
+    }
+
+    // Inject LocalStorage before page scripts execute
+    if (injectedLocalStorage && Object.keys(injectedLocalStorage).length > 0) {
+      console.log('[Auth] Registering localStorage pre-injection script...');
+      await page.evaluateOnNewDocument((data) => {
+        try {
+          for (const [key, val] of Object.entries(data)) {
+            const serialized = typeof val === 'string' ? val : JSON.stringify(val);
+            window.localStorage.setItem(key, serialized);
+          }
+        } catch (e) {
+          console.error('[Inject] Error in evaluateOnNewDocument:', e);
+        }
+      }, injectedLocalStorage);
+    }
+
+    console.log(`[Browser] Navigating to ${TARGET_URL}...`);
+    await page.goto(TARGET_URL, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60000
+    });
+
+    // Redundant verification of LocalStorage after initial load
+    if (injectedLocalStorage && Object.keys(injectedLocalStorage).length > 0) {
+      await page.evaluate((data) => {
+        try {
+          for (const [key, val] of Object.entries(data)) {
+            const serialized = typeof val === 'string' ? val : JSON.stringify(val);
+            if (!window.localStorage.getItem(key)) {
+              window.localStorage.setItem(key, serialized);
+            }
+          }
+        } catch (e) {
+          console.error('[Inject] Error in post-load evaluate:', e);
+        }
+      }, injectedLocalStorage);
+    }
+
+    // Auto-login fallback if credentials (email/username and password) are provided
+    if (GAME_USERNAME && GAME_PASSWORD) {
+      try {
+        await page.waitForTimeout?.(2000) || new Promise((r) => setTimeout(r, 2000));
+        const isLoginVisible = await page
+          .$eval('#form-entrar', (el) => !el.classList.contains('hidden') && el.offsetParent !== null)
+          .catch(() => false);
+
+        if (isLoginVisible) {
+          console.log('[Auto-Login] Login screen detected. Filling credentials...');
+          await page.type('#login-id', GAME_USERNAME, { delay: 50 });
+          await page.type('#login-senha', GAME_PASSWORD, { delay: 50 });
+          await page.click('#entrar');
+          console.log('[Auto-Login] Submit clicked. Waiting for game connection...');
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+      } catch (err) {
+        console.warn('[Auto-Login] Note:', err.message);
+      }
+    }
+
+    pageTitle = await page.title();
+    console.log(`[Browser] Successfully loaded "${pageTitle}" (${page.url()})`);
+
+    // Monitor unhandled page crashes
+    page.on('error', (err) => {
+      console.error('[Page Error] Target crashed:', err.message);
+      setTimeout(launchGameSession, 5000);
+    });
+  } catch (err) {
+    console.error('[Browser Error] Setup failed:', err.message);
+    setTimeout(launchGameSession, 10000);
+  } finally {
+    isInitializing = false;
+  }
+}
+
+// ==========================================
+// MEMORY WATCHDOG & SELF-HEALING
+// ==========================================
+setInterval(async () => {
+  const memUsage = process.memoryUsage();
+  const rssMB = Math.round(memUsage.rss / 1024 / 1024);
+  const heapUsedMB = Math.round(memUsage.heapUsed / 1024 / 1024);
+
+  console.log(`[Watchdog] RAM RSS: ${rssMB}MB | Heap: ${heapUsedMB}MB / Limit: ${MEMORY_THRESHOLD_MB}MB`);
+
+  // Auto-dismiss in-game dialogs (session taken elsewhere, update announcements, etc.)
+  if (page && !page.isClosed()) {
+    try {
+      await page.evaluate(() => {
+        // "Sessão tomada / Jogar aqui"
+        const btnTomada = document.getElementById('sessao-tomada-jogar');
+        if (btnTomada && btnTomada.offsetParent !== null) btnTomada.click();
+
+        // "Aviso de versão / Bora pedalar!"
+        const btnAviso = document.getElementById('aviso-jogo-ok');
+        if (btnAviso && btnAviso.offsetParent !== null) btnAviso.click();
+
+        // Pular tutorial se aparecer
+        const btnTut = document.getElementById('tutorial-pular');
+        if (btnTut && btnTut.offsetParent !== null) btnTut.click();
+      });
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  // If memory usage exceeds the safety threshold, refresh the page to reclaim RAM
+  if (rssMB > MEMORY_THRESHOLD_MB && page && !page.isClosed()) {
+    console.warn(`[Watchdog] RAM threshold exceeded (${rssMB}MB > ${MEMORY_THRESHOLD_MB}MB). Reloading page to free memory...`);
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+      console.log('[Watchdog] Page reloaded successfully.');
+    } catch (e) {
+      console.error('[Watchdog Error] Page reload failed:', e.message);
+      launchGameSession();
+    }
+  }
+}, 60000);
+
+// ==========================================
+// HTTP SERVER (EXPRESS)
+// ==========================================
+const app = express();
+
+// Health check endpoint for UptimeRobot (pings every 5 minutes)
+app.get(['/', '/health'], async (req, res) => {
+  lastPingTime = new Date();
+  totalPings++;
+
+  let currentTitle = pageTitle;
+  let isBrowserAlive = false;
+
+  if (page && !page.isClosed()) {
+    try {
+      currentTitle = await page.title();
+      isBrowserAlive = true;
+    } catch (e) {
+      isBrowserAlive = false;
+    }
+  }
+
+  const memUsage = process.memoryUsage();
+
+  res.status(200).json({
+    status: 'online',
+    message: 'PokeIdle AFK Runner is active',
+    targetUrl: TARGET_URL,
+    uptimeSeconds: Math.floor(process.uptime()),
+    totalPingsReceived: totalPings,
+    lastPing: lastPingTime.toISOString(),
+    browser: {
+      active: isBrowserAlive,
+      pageTitle: currentTitle
+    },
+    memory: {
+      rssMB: Math.round(memUsage.rss / 1024 / 1024),
+      heapTotalMB: Math.round(memUsage.heapTotal / 1024 / 1024),
+      heapUsedMB: Math.round(memUsage.heapUsed / 1024 / 1024)
+    }
+  });
+});
+
+// Diagnostic screenshot endpoint to verify game progression
+app.get('/screenshot', async (req, res) => {
+  if (!ENABLE_SCREENSHOT) {
+    return res.status(403).send('Screenshot endpoint is disabled.');
+  }
+
+  if (SCREENSHOT_KEY && req.query.key !== SCREENSHOT_KEY) {
+    return res.status(401).send('Unauthorized: Invalid screenshot key.');
+  }
+
+  if (!page || page.isClosed()) {
+    return res.status(503).send('Browser is currently unavailable or restarting.');
+  }
+
+  try {
+    const screenshotBuffer = await page.screenshot({
+      type: 'jpeg',
+      quality: 40 // Low quality JPEG to conserve RAM & bandwidth
+    });
+
+    res.set('Content-Type', 'image/jpeg');
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.send(screenshotBuffer);
+  } catch (err) {
+    console.error('[Screenshot Error]', err.message);
+    res.status(500).send('Failed to capture screenshot: ' + err.message);
+  }
+});
+
+// Manual reload endpoint
+app.post('/reload', async (req, res) => {
+  if (SCREENSHOT_KEY && req.query.key !== SCREENSHOT_KEY) {
+    return res.status(401).send('Unauthorized: Invalid key.');
+  }
+
+  console.log('[Manual Trigger] Reload requested via API.');
+  launchGameSession();
+  res.json({ message: 'Browser session restart initiated.' });
+});
+
+// Start listening
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[HTTP Server] Listening on port ${PORT}.`);
+  // Start game session after server starts
+  launchGameSession();
+});
+
+// ==========================================
+// GRACEFUL SHUTDOWN
+// ==========================================
+async function gracefulShutdown(signal) {
+  console.log(`[System] Received ${signal}. Shutting down gracefully...`);
+  server.close(async () => {
+    if (browser) {
+      try {
+        await browser.close();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    console.log('[System] Process terminated cleanly.');
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
