@@ -277,6 +277,343 @@ setInterval(async () => {
 // HTTP SERVER (EXPRESS)
 // ==========================================
 const app = express();
+app.use(express.json());
+
+// Interactive Remote Control Interface
+app.get('/remote', (req, res) => {
+  if (SCREENSHOT_KEY && req.query.key !== SCREENSHOT_KEY) {
+    return res.status(401).send('Acesso não autorizado. Chave inválida.');
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>PokeIdle AFK - Controle Remoto</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0f0f12;
+      color: #e1e1e6;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+    header {
+      width: 100%;
+      max-width: 1200px;
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      background: #18181c;
+      border-bottom: 1px solid #282830;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.1rem;
+      color: #ffcb05;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      background: #04d36122;
+      color: #04d361;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .badge.dot::before {
+      content: '';
+      width: 8px;
+      height: 8px;
+      background: #04d361;
+      border-radius: 50%;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { opacity: 1; }
+      50% { opacity: 0.3; }
+      100% { opacity: 1; }
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: #282830;
+      color: #e1e1e6;
+      border: 1px solid #383842;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      font-weight: 600;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: #383842; border-color: #505060; }
+    button.primary {
+      background: #2563eb;
+      border-color: #1d4ed8;
+      color: #fff;
+    }
+    button.primary:hover { background: #1d4ed8; }
+    button.success {
+      background: #16a34a;
+      border-color: #15803d;
+      color: #fff;
+    }
+    button.success:hover { background: #15803d; }
+    #screen-wrap {
+      position: relative;
+      margin: 14px auto;
+      max-width: 1200px;
+      width: 96%;
+      background: #000;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 10px 35px rgba(0,0,0,0.7);
+      border: 1px solid #282830;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    #screen {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: crosshair;
+    }
+    .click-indicator {
+      position: absolute;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 2px solid #ffcb05;
+      background: rgba(255, 203, 5, 0.4);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      animation: ripple 0.45s ease-out forwards;
+    }
+    @keyframes ripple {
+      0% { transform: translate(-50%, -50%) scale(0.4); opacity: 1; }
+      100% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; }
+    }
+    #status-bar {
+      width: 100%;
+      max-width: 1200px;
+      padding: 8px 16px 20px;
+      font-size: 0.85rem;
+      color: #a1a1aa;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .instructions {
+      color: #71717a;
+      font-size: 0.8rem;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>🎮 PokeIdle Remoto</span>
+      <span class="badge dot" id="status-badge">Ao Vivo</span>
+    </div>
+    <div class="actions">
+      <button class="success" onclick="retomarSessao()">⚡ Retomar Sessão (Jogar Aqui)</button>
+      <button id="btn-stream" onclick="toggleStream()">⏸ Pausar</button>
+      <button onclick="refreshManual()">🔄 Atualizar</button>
+      <button onclick="reiniciarBot()">⚠️ Reiniciar Bot</button>
+    </div>
+  </header>
+
+  <div id="screen-wrap">
+    <img id="screen" src="" alt="Tela do Jogo PokeIdle" />
+  </div>
+
+  <div id="status-bar">
+    <div>
+      <span id="click-feedback">Toque ou clique em qualquer lugar da tela para jogar remotamente!</span>
+      <div class="instructions">O clique é transmitido instantaneamente para o navegador do Render.</div>
+    </div>
+    <span id="stream-info">Atualização: a cada 1.2s</span>
+  </div>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const key = urlParams.get('key') || '';
+    const img = document.getElementById('screen');
+    const wrap = document.getElementById('screen-wrap');
+    const feedback = document.getElementById('click-feedback');
+    const btnStream = document.getElementById('btn-stream');
+
+    let streamActive = true;
+    let isFetching = false;
+    let streamTimer = null;
+
+    function getScreenUrl() {
+      return '/screenshot?key=' + encodeURIComponent(key) + '&_t=' + Date.now();
+    }
+
+    function fetchNextFrame() {
+      if (!streamActive || isFetching) return;
+      isFetching = true;
+      const nextImg = new Image();
+      nextImg.onload = () => {
+        img.src = nextImg.src;
+        isFetching = false;
+      };
+      nextImg.onerror = () => {
+        isFetching = false;
+      };
+      nextImg.src = getScreenUrl();
+    }
+
+    // Refresh every 1.2 seconds to maintain low CPU footprint on Render Free Tier
+    streamTimer = setInterval(fetchNextFrame, 1200);
+    fetchNextFrame();
+
+    function toggleStream() {
+      streamActive = !streamActive;
+      btnStream.innerText = streamActive ? '⏸ Pausar' : '▶ Retomar Stream';
+      if (streamActive) fetchNextFrame();
+    }
+
+    function refreshManual() {
+      isFetching = false;
+      fetchNextFrame();
+    }
+
+    // Send click coordinates to Puppeteer
+    wrap.addEventListener('pointerdown', async (e) => {
+      const rect = img.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+
+      // Internal viewport is 1200x800
+      const scaleX = 1200 / rect.width;
+      const scaleY = 800 / rect.height;
+      const x = Math.round(clickX * scaleX);
+      const y = Math.round(clickY * scaleY);
+
+      // Ripple animation
+      const ripple = document.createElement('div');
+      ripple.className = 'click-indicator';
+      ripple.style.left = clickX + 'px';
+      ripple.style.top = clickY + 'px';
+      wrap.appendChild(ripple);
+      setTimeout(() => ripple.remove(), 450);
+
+      feedback.innerText = 'Clicando em (' + x + ', ' + y + ')...';
+
+      try {
+        const res = await fetch('/click?key=' + encodeURIComponent(key), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ x, y })
+        });
+        const data = await res.json();
+        if (data.success) {
+          feedback.innerText = 'Clique executado em (' + x + ', ' + y + ')!';
+          setTimeout(fetchNextFrame, 400);
+        } else {
+          feedback.innerText = 'Falha: ' + (data.error || 'Erro');
+        }
+      } catch (err) {
+        feedback.innerText = 'Erro de envio: ' + err.message;
+      }
+    });
+
+    async function retomarSessao() {
+      feedback.innerText = 'Acionando "Jogar Aqui" no Render...';
+      try {
+        const res = await fetch('/take-control?key=' + encodeURIComponent(key), { method: 'POST' });
+        const data = await res.json();
+        feedback.innerText = data.message || 'Sessão retomada!';
+        setTimeout(fetchNextFrame, 1200);
+      } catch (e) {
+        feedback.innerText = 'Erro: ' + e.message;
+      }
+    }
+
+    async function reiniciarBot() {
+      if (!confirm('Deseja reiniciar o navegador no servidor?')) return;
+      feedback.innerText = 'Reiniciando o Chromium... Aguarde alguns instantes.';
+      try {
+        await fetch('/reload?key=' + encodeURIComponent(key), { method: 'POST' });
+        setTimeout(fetchNextFrame, 7000);
+      } catch (e) {
+        feedback.innerText = 'Erro ao reiniciar: ' + e.message;
+      }
+    }
+  </script>
+</body>
+</html>`;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+});
+
+// Interactive click endpoint
+app.post('/click', async (req, res) => {
+  if (SCREENSHOT_KEY && req.query.key !== SCREENSHOT_KEY) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const { x, y } = req.body || {};
+  if (!page || page.isClosed()) {
+    return res.status(503).json({ error: 'Browser unavailable' });
+  }
+
+  if (typeof x !== 'number' || typeof y !== 'number') {
+    return res.status(400).json({ error: 'Coordenadas inválidas' });
+  }
+
+  try {
+    await page.mouse.click(x, y);
+    res.json({ success: true, x, y });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Take over session button ('Jogar aqui')
+app.post('/take-control', async (req, res) => {
+  if (SCREENSHOT_KEY && req.query.key !== SCREENSHOT_KEY) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  if (!page || page.isClosed()) {
+    return res.status(503).json({ error: 'Browser unavailable' });
+  }
+
+  try {
+    await page.evaluate(() => {
+      const btn = document.getElementById('sessao-tomada-jogar');
+      if (btn) btn.click();
+      const aviso = document.getElementById('aviso-jogo-ok');
+      if (aviso) aviso.click();
+    });
+    res.json({ success: true, message: 'Comando de retomada executado com sucesso!' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 // Health check endpoint for UptimeRobot (pings every 5 minutes)
 app.get(['/', '/health'], async (req, res) => {

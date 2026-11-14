@@ -152,6 +152,9 @@ Retorna o status geral do serviço, tempo de atividade, contagem de pings recebi
 }
 ```
 
+### `GET /remote?key=sua_chave`
+**🎮 Painel Remoto Interativo:** Abre uma interface web responsiva (para PC ou celular) onde você vê a tela do jogo em tempo real e pode **interagir/jogar clicando diretamente na imagem**! Os cliques do mouse ou toques no celular são enviados instantaneamente para o Chromium no Render. Também inclui botão para forçar a retomada de sessão (*"Jogar Aqui"*).
+
 ### `GET /screenshot?key=sua_chave`
 Gera uma captura da tela do jogo (em JPEG compactado) para que você possa verificar o estado atual do progresso pelo próprio navegador ou celular.
 
