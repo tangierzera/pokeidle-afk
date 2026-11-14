@@ -668,14 +668,19 @@ app.get('/screenshot', async (req, res) => {
   }
 
   try {
-    const screenshotBuffer = await page.screenshot({
+    const rawBuffer = await page.screenshot({
       type: 'jpeg',
-      quality: 40 // Low quality JPEG to conserve RAM & bandwidth
+      quality: 50
     });
 
-    res.set('Content-Type', 'image/jpeg');
-    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.send(screenshotBuffer);
+    const binaryBuffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
+
+    res.writeHead(200, {
+      'Content-Type': 'image/jpeg',
+      'Content-Length': binaryBuffer.length,
+      'Cache-Control': 'no-cache, no-store, must-revalidate'
+    });
+    res.end(binaryBuffer);
   } catch (err) {
     console.error('[Screenshot Error]', err.message);
     res.status(500).send('Failed to capture screenshot: ' + err.message);
