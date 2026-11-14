@@ -6,15 +6,15 @@ const puppeteer = require('puppeteer');
 // CONFIGURATION & ENVIRONMENT VARIABLES
 // ==========================================
 const PORT = parseInt(process.env.PORT, 10) || 3000;
-const TARGET_URL = process.env.TARGET_URL || 'https://pokeidle.io/app';
+const TARGET_URL = (process.env.TARGET_URL || 'https://pokeidle.io/app').trim();
 const MEMORY_THRESHOLD_MB = parseInt(process.env.MEMORY_THRESHOLD_MB, 10) || 380;
 const ENABLE_SCREENSHOT = process.env.ENABLE_SCREENSHOT !== 'false';
-const SCREENSHOT_KEY = process.env.SCREENSHOT_KEY || '';
-const GAME_USERNAME = process.env.GAME_USERNAME || '';
-const GAME_PASSWORD = process.env.GAME_PASSWORD || '';
-const PROXY_SERVER = process.env.PROXY_SERVER || '';
-const PROXY_USERNAME = process.env.PROXY_USERNAME || '';
-const PROXY_PASSWORD = process.env.PROXY_PASSWORD || '';
+const SCREENSHOT_KEY = (process.env.SCREENSHOT_KEY || '').trim();
+const GAME_USERNAME = (process.env.GAME_USERNAME || '').trim();
+const GAME_PASSWORD = (process.env.GAME_PASSWORD || '').trim();
+const PROXY_SERVER = (process.env.PROXY_SERVER || '').trim().replace(/^https?:\/\//i, '');
+const PROXY_USERNAME = (process.env.PROXY_USERNAME || '').trim();
+const PROXY_PASSWORD = (process.env.PROXY_PASSWORD || '').trim();
 
 // Parse injected session variables
 let injectedLocalStorage = null;
