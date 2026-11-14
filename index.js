@@ -111,35 +111,26 @@ async function launchGameSession() {
 
     page = await browser.newPage();
 
-    // Set viewport to a small standard size to conserve memory
-    await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 });
+    // Set standard viewport and realistic User-Agent to avoid Cloudflare bot blocking
+    await page.setViewport({ width: 1200, height: 800 });
+    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36');
 
-    // Enable request interception to block media/heavy assets
+    // Enable request interception only to block heavy audio/video media (keep sprites/images so canvas and screenshot work)
     await page.setRequestInterception(true);
-
-    const BLOCKED_TYPES = new Set(['media', 'font']);
-    const BLOCKED_EXTENSIONS = /\.(mp3|wav|ogg|mp4|webm|woff|woff2|ttf|otf|eot)(\?.*)?$/i;
-
     page.on('request', (req) => {
       const type = req.resourceType();
       const url = req.url();
 
-      if (BLOCKED_TYPES.has(type) || BLOCKED_EXTENSIONS.test(url)) {
+      if (type === 'media' || /\.(mp3|wav|ogg|mp4|webm)(\?.*)?$/i.test(url)) {
         req.abort('blockedbyclient');
-      } else if (type === 'image') {
-        // Return 1x1 empty png so scripts waiting on img.onload do not block or crash
-        req.respond({
-          status: 200,
-          contentType: 'image/png',
-          body: DUMMY_PNG_BUFFER
-        });
       } else {
         req.continue();
       }
     });
 
-    // Emulate active tab so game loops (requestAnimationFrame & timers) never sleep
+    // Emulate active tab and clean webdriver flag so game loops and WebSocket connect properly
     await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
       Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });
       Object.defineProperty(document, 'hidden', { get: () => false });
       window.addEventListener('visibilitychange', (e) => e.stopImmediatePropagation(), true);
@@ -181,6 +172,9 @@ async function launchGameSession() {
       waitUntil: 'domcontentloaded',
       timeout: 60000
     });
+
+    // Wait a few seconds for the game scripts and WebSocket to connect
+    await new Promise((r) => setTimeout(r, 6000));
 
     // Redundant verification of LocalStorage after initial load
     if (injectedLocalStorage && Object.keys(injectedLocalStorage).length > 0) {
