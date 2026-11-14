@@ -451,6 +451,7 @@ app.get('/remote', (req, res) => {
     </div>
     <div class="actions">
       <button class="success" onclick="retomarSessao()">⚡ Retomar Sessão (Jogar Aqui)</button>
+      <button id="btn-speed" onclick="toggleSpeed()">⚡ Modo Rápido (0.6s)</button>
       <button id="btn-stream" onclick="toggleStream()">⏸ Pausar</button>
       <button onclick="refreshManual()">🔄 Atualizar</button>
       <button onclick="reiniciarBot()">⚠️ Reiniciar Bot</button>
@@ -463,10 +464,14 @@ app.get('/remote', (req, res) => {
 
   <div id="status-bar">
     <div>
-      <span id="click-feedback">Toque ou clique em qualquer lugar da tela para jogar remotamente!</span>
-      <div class="instructions">O clique é transmitido instantaneamente para o navegador do Render.</div>
+      <span id="click-feedback">Clique ou role o scroll do mouse na tela para interagir!</span>
+      <div class="instructions">Dica: Use o modo rápido ao configurar o mapa e pause o vídeo quando for só deixar farmando.</div>
     </div>
-    <span id="stream-info">Atualização: a cada 1.2s</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <input id="type-input" type="text" placeholder="Digitar no jogo (ex: buscar área)..." style="background:#18181c;border:1px solid #383842;color:#fff;padding:6px 10px;border-radius:6px;font-size:0.85rem;width:220px;" />
+      <button class="primary" onclick="enviarTexto()">Enviar</button>
+      <span id="stream-info" style="margin-left:8px;">Atualização: 0.6s</span>
+    </div>
   </div>
 
   <script>
@@ -476,17 +481,22 @@ app.get('/remote', (req, res) => {
     const wrap = document.getElementById('screen-wrap');
     const feedback = document.getElementById('click-feedback');
     const btnStream = document.getElementById('btn-stream');
+    const btnSpeed = document.getElementById('btn-speed');
+    const streamInfo = document.getElementById('stream-info');
+    const typeInput = document.getElementById('type-input');
 
     let streamActive = true;
     let isFetching = false;
+    let streamIntervalMs = 600;
     let streamTimer = null;
 
     function getScreenUrl() {
       return '/screenshot?key=' + encodeURIComponent(key) + '&_t=' + Date.now();
     }
 
-    function fetchNextFrame() {
-      if (!streamActive || isFetching) return;
+    function fetchNextFrame(force = false) {
+      if (!streamActive && !force) return;
+      if (isFetching && !force) return;
       isFetching = true;
       const nextImg = new Image();
       nextImg.onload = () => {
@@ -499,61 +509,121 @@ app.get('/remote', (req, res) => {
       nextImg.src = getScreenUrl();
     }
 
-    // Refresh every 1.2 seconds to maintain low CPU footprint on Render Free Tier
-    streamTimer = setInterval(fetchNextFrame, 1200);
-    fetchNextFrame();
+    function restartTimer() {
+      clearInterval(streamTimer);
+      streamTimer = setInterval(() => fetchNextFrame(false), streamIntervalMs);
+    }
+
+    restartTimer();
+    fetchNextFrame(true);
+
+    function toggleSpeed() {
+      if (streamIntervalMs === 600) {
+        streamIntervalMs = 1500;
+        btnSpeed.innerText = '🐢 Modo Econômico (1.5s)';
+        streamInfo.innerText = 'Atualização: 1.5s';
+      } else {
+        streamIntervalMs = 600;
+        btnSpeed.innerText = '⚡ Modo Rápido (0.6s)';
+        streamInfo.innerText = 'Atualização: 0.6s';
+      }
+      restartTimer();
+    }
 
     function toggleStream() {
       streamActive = !streamActive;
       btnStream.innerText = streamActive ? '⏸ Pausar' : '▶ Retomar Stream';
-      if (streamActive) fetchNextFrame();
+      if (streamActive) fetchNextFrame(true);
     }
 
     function refreshManual() {
-      isFetching = false;
-      fetchNextFrame();
+      fetchNextFrame(true);
+    }
+
+    function getCoords(e) {
+      const rect = img.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+      return {
+        clickX,
+        clickY,
+        x: Math.round(clickX * (1200 / rect.width)),
+        y: Math.round(clickY * (800 / rect.height))
+      };
     }
 
     // Send click coordinates to Puppeteer
     wrap.addEventListener('pointerdown', async (e) => {
-      const rect = img.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      const coords = getCoords(e);
+      if (!coords) return;
 
-      const clickX = e.clientX - rect.left;
-      const clickY = e.clientY - rect.top;
-
-      // Internal viewport is 1200x800
-      const scaleX = 1200 / rect.width;
-      const scaleY = 800 / rect.height;
-      const x = Math.round(clickX * scaleX);
-      const y = Math.round(clickY * scaleY);
-
-      // Ripple animation
       const ripple = document.createElement('div');
       ripple.className = 'click-indicator';
-      ripple.style.left = clickX + 'px';
-      ripple.style.top = clickY + 'px';
+      ripple.style.left = coords.clickX + 'px';
+      ripple.style.top = coords.clickY + 'px';
       wrap.appendChild(ripple);
       setTimeout(() => ripple.remove(), 450);
 
-      feedback.innerText = 'Clicando em (' + x + ', ' + y + ')...';
+      feedback.innerText = 'Clicando em (' + coords.x + ', ' + coords.y + ')...';
 
       try {
         const res = await fetch('/click?key=' + encodeURIComponent(key), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ x, y })
+          body: JSON.stringify({ x: coords.x, y: coords.y })
         });
         const data = await res.json();
         if (data.success) {
-          feedback.innerText = 'Clique executado em (' + x + ', ' + y + ')!';
-          setTimeout(fetchNextFrame, 400);
+          feedback.innerText = 'Clique executado em (' + coords.x + ', ' + coords.y + ')!';
+          setTimeout(() => fetchNextFrame(true), 120);
         } else {
           feedback.innerText = 'Falha: ' + (data.error || 'Erro');
         }
       } catch (err) {
         feedback.innerText = 'Erro de envio: ' + err.message;
       }
+    });
+
+    // Mouse wheel scroll support
+    let scrollTimeout = null;
+    wrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const coords = getCoords(e);
+      if (!coords) return;
+      const deltaY = e.deltaY;
+      clearTimeout(scrollTimeout);
+      scrollTimeout = setTimeout(async () => {
+        try {
+          await fetch('/scroll?key=' + encodeURIComponent(key), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ x: coords.x, y: coords.y, deltaY })
+          });
+          setTimeout(() => fetchNextFrame(true), 120);
+        } catch (err) {}
+      }, 60);
+    }, { passive: false });
+
+    async function enviarTexto() {
+      const text = typeInput.value;
+      if (!text) return;
+      feedback.innerText = 'Digitando: ' + text;
+      try {
+        await fetch('/type?key=' + encodeURIComponent(key), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text })
+        });
+        typeInput.value = '';
+        setTimeout(() => fetchNextFrame(true), 150);
+      } catch (err) {
+        feedback.innerText = 'Erro ao digitar: ' + err.message;
+      }
+    }
+
+    typeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') enviarTexto();
     });
 
     async function retomarSessao() {
@@ -603,6 +673,53 @@ app.post('/click', async (req, res) => {
   try {
     await page.mouse.click(x, y);
     res.json({ success: true, x, y });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Interactive mouse wheel scroll endpoint
+app.post('/scroll', async (req, res) => {
+  if (SCREENSHOT_KEY && req.query.key !== SCREENSHOT_KEY) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const { x, y, deltaY } = req.body || {};
+  if (!page || page.isClosed()) {
+    return res.status(503).json({ error: 'Browser unavailable' });
+  }
+
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof deltaY !== 'number') {
+    return res.status(400).json({ error: 'Parâmetros inválidos' });
+  }
+
+  try {
+    await page.mouse.move(x, y);
+    await page.mouse.wheel({ deltaY });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Keyboard typing endpoint
+app.post('/type', async (req, res) => {
+  if (SCREENSHOT_KEY && req.query.key !== SCREENSHOT_KEY) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const { text } = req.body || {};
+  if (!page || page.isClosed()) {
+    return res.status(503).json({ error: 'Browser unavailable' });
+  }
+
+  if (typeof text !== 'string' || !text.length) {
+    return res.status(400).json({ error: 'Texto inválido' });
+  }
+
+  try {
+    await page.keyboard.type(text, { delay: 20 });
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -686,7 +803,7 @@ app.get('/screenshot', async (req, res) => {
   try {
     const rawBuffer = await page.screenshot({
       type: 'jpeg',
-      quality: 50
+      quality: 35
     });
 
     const binaryBuffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
