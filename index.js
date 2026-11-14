@@ -12,6 +12,9 @@ const ENABLE_SCREENSHOT = process.env.ENABLE_SCREENSHOT !== 'false';
 const SCREENSHOT_KEY = process.env.SCREENSHOT_KEY || '';
 const GAME_USERNAME = process.env.GAME_USERNAME || '';
 const GAME_PASSWORD = process.env.GAME_PASSWORD || '';
+const PROXY_SERVER = process.env.PROXY_SERVER || '';
+const PROXY_USERNAME = process.env.PROXY_USERNAME || '';
+const PROXY_PASSWORD = process.env.PROXY_PASSWORD || '';
 
 // Parse injected session variables
 let injectedLocalStorage = null;
@@ -94,6 +97,11 @@ async function launchGameSession() {
       '--js-flags=--max-old-space-size=256' // Cap V8 heap to prevent OOM
     ];
 
+    if (PROXY_SERVER) {
+      console.log(`[Proxy] Routing browser traffic through proxy: ${PROXY_SERVER}`);
+      browserArgs.push(`--proxy-server=${PROXY_SERVER}`);
+    }
+
     const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH || puppeteer.executablePath();
 
     browser = await puppeteer.launch({
@@ -110,6 +118,14 @@ async function launchGameSession() {
     });
 
     page = await browser.newPage();
+
+    if (PROXY_USERNAME && PROXY_PASSWORD) {
+      console.log('[Proxy] Authenticating proxy user credentials...');
+      await page.authenticate({
+        username: PROXY_USERNAME,
+        password: PROXY_PASSWORD
+      });
+    }
 
     // Set standard viewport and realistic User-Agent to avoid Cloudflare bot blocking
     await page.setViewport({ width: 1200, height: 800 });
