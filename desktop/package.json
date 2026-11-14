@@ -1,0 +1,36 @@
+{
+  "name": "pokeidle-afk-pro",
+  "version": "1.0.0",
+  "description": "PokeIdle AFK Pro Runner - Gerenciador Profissional de Farm AFK",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win portable"
+  },
+  "author": "Adriel",
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.adriel.pokeidlepro",
+    "productName": "PokeIdle AFK Pro",
+    "directories": {
+      "output": "../dist"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "portable": {
+      "artifactName": "PokeIdle-AFK-Pro.exe"
+    }
+  }
+}

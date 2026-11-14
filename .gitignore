@@ -4,3 +4,7 @@ npm-debug.log
 yarn-error.log
 .DS_Store
 *.local
+dist/
+desktop/node_modules/
+*.exe
+desktop/default_session.json

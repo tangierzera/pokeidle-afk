@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PokeIdle AFK Pro</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="logo-area">
+        <div class="pokeball-icon"></div>
+        <div class="logo-text">
+          <h1>POKEIDLE</h1>
+          <span class="pro-tag">PRO RUNNER</span>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item active" data-tab="dashboard">
+          <span class="icon">🎮</span>
+          <span>Ao Vivo</span>
+        </button>
+        <button class="nav-item" data-tab="account">
+          <span class="icon">🔑</span>
+          <span>Conta & Sessão</span>
+        </button>
+        <button class="nav-item" data-tab="proxy">
+          <span class="icon">🌐</span>
+          <span>Rede & Proxy</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <span class="icon">⚙️</span>
+          <span>Ajustes</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-indicator">
+          <div class="status-dot pulse" id="global-dot"></div>
+          <span id="global-status">Iniciando...</span>
+        </div>
+        <div class="version">v1.0.0 • Edição Pessoal</div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+      <!-- TOP HEADER -->
+      <header class="top-header">
+        <div class="header-info">
+          <h2 id="view-title">Painel de Controle Ao Vivo</h2>
+          <span class="subtitle" id="view-subtitle">Monitoramento e interação em tempo real</span>
+        </div>
+
+        <div class="quick-actions">
+          <button class="btn btn-action" id="btn-take-control" title="Acionar botão 'Jogar aqui' no jogo">
+            ⚡ Retomar Sessão
+          </button>
+          <button class="btn btn-secondary" id="btn-reload" title="Recarregar jogo">
+            🔄 Recarregar
+          </button>
+          <button class="btn btn-primary" id="btn-toggle-bot">
+            ⏸ Pausar Bot
+          </button>
+        </div>
+      </header>
+
+      <!-- TAB 1: DASHBOARD -->
+      <section class="tab-content active" id="tab-dashboard">
+        <!-- STATS ROW -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Treinador Ativo</span>
+            <div class="stat-value text-gold" id="stat-nick">Adrielcry</div>
+            <span class="stat-desc">Sessão Autenticada</span>
+          </div>
+
+          <div class="stat-card">
+            <span class="stat-label">Tempo Farmando</span>
+            <div class="stat-value text-cyan" id="stat-time">00:00:00</div>
+            <span class="stat-desc">Uptime Ininterrupto</span>
+          </div>
+
+          <div class="stat-card">
+            <span class="stat-label">Conexão Atual</span>
+            <div class="stat-value text-green" id="stat-mode">Local (Residencial)</div>
+            <span class="stat-desc" id="stat-mode-desc">Sem risco de bloqueio</span>
+          </div>
+
+          <div class="stat-card">
+            <span class="stat-label">Status da Conexão</span>
+            <div class="stat-value text-purple" id="stat-ws">Conectando...</div>
+            <span class="stat-desc" id="stat-ws-desc">WebSocket do Jogo</span>
+          </div>
+        </div>
+
+        <!-- LIVE STREAM DISPLAY -->
+        <div class="stream-container">
+          <div class="stream-header">
+            <div class="stream-badge">
+              <span class="live-bullet"></span> TRANSMISSÃO DIRETA (CLIQUES HABILITADOS)
+            </div>
+            <div class="stream-info-text">
+              Dica: Você pode clicar diretamente em qualquer botão do jogo abaixo!
+            </div>
+          </div>
+
+          <div class="screen-canvas-wrap" id="canvas-wrap">
+            <img id="game-stream" src="" alt="Aguardando inicialização do jogo..." />
+            <div class="click-feedback-text" id="click-status">Pronto para receber cliques</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ACCOUNT -->
+      <section class="tab-content" id="tab-account">
+        <div class="panel-card">
+          <h3>Sessão do Jogador (LocalStorage)</h3>
+          <p class="panel-desc">
+            Insira os dados da sua conta para autenticar sem necessidade de digitar senha ou passar por CAPTCHAs.
+          </p>
+
+          <div class="form-group">
+            <label for="cfg-storage">LOCAL_STORAGE_JSON:</label>
+            <textarea id="cfg-storage" rows="8" placeholder='{"nick":"SeuNick","sessao":"..."}'></textarea>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-secondary" id="btn-paste-storage">📋 Colar da Área de Transferência</button>
+            <button class="btn btn-primary" id="btn-save-account">💾 Salvar e Aplicar</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PROXY -->
+      <section class="tab-content" id="tab-proxy">
+        <div class="panel-card">
+          <h3>Modo de Conexão com o PokeIdle</h3>
+          <p class="panel-desc">
+            Escolha como o aplicativo deve se conectar aos servidores do jogo.
+          </p>
+
+          <div class="radio-options">
+            <label class="radio-card selected" id="opt-mode-local">
+              <input type="radio" name="conn-mode" value="local" checked>
+              <div class="radio-info">
+                <strong>Conexão Local Direta (Altamente Recomendado ⭐)</strong>
+                <p>Usa a sua própria internet residencial de casa. O PokeIdle <strong>nunca bloqueia</strong> e você não gasta com nenhum proxy!</p>
+              </div>
+            </label>
+
+            <label class="radio-card" id="opt-mode-proxy">
+              <input type="radio" name="conn-mode" value="proxy">
+              <div class="radio-info">
+                <strong>Proxy Residencial Customizado</strong>
+                <p>Roteia a conexão do jogo por um proxy específico (ex: TrueProxies, QuantumProxies, etc.).</p>
+              </div>
+            </label>
+          </div>
+
+          <div class="proxy-fields" id="proxy-fields" style="display: none;">
+            <div class="form-group">
+              <label for="cfg-proxy-server">Endereço do Proxy (Host:Porta):</label>
+              <input type="text" id="cfg-proxy-server" placeholder="http://resi-ipv4.gw.tprx.io:8080">
+            </div>
+
+            <div class="form-row">
+              <div class="form-group half">
+                <label for="cfg-proxy-user">Usuário:</label>
+                <input type="text" id="cfg-proxy-user" placeholder="seu_usuario">
+              </div>
+              <div class="form-group half">
+                <label for="cfg-proxy-pass">Senha:</label>
+                <input type="password" id="cfg-proxy-pass" placeholder="sua_senha">
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-save-proxy">💾 Salvar Configurações de Rede</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SETTINGS -->
+      <section class="tab-content" id="tab-settings">
+        <div class="panel-card">
+          <h3>Preferências do Aplicativo</h3>
+
+          <div class="checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="cfg-minimize-tray" checked>
+              <span>Minimizar para a barra de tarefas (perto do relógio) ao fechar</span>
+            </label>
+            <p class="sub-text">O robô continuará farmando invisível em segundo plano sem ocupar a barra de tarefas.</p>
+          </div>
+
+          <div class="checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="cfg-watchdog" checked>
+              <span>Auto-recuperação de sessão e dispensar avisos</span>
+            </label>
+            <p class="sub-text">Clica automaticamente em "Jogar aqui" caso a sessão seja tomada e fecha telas de atualização.</p>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-save-settings">💾 Salvar Preferências</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
