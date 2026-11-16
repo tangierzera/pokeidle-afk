@@ -1,4 +1,5 @@
 require('dotenv').config();
+const net = require('net');
 const express = require('express');
 const puppeteer = require('puppeteer');
 
@@ -15,6 +16,108 @@ const GAME_PASSWORD = (process.env.GAME_PASSWORD || '').trim();
 const PROXY_SERVER = (process.env.PROXY_SERVER || '').trim().replace(/^https?:\/\//i, '');
 const PROXY_USERNAME = (process.env.PROXY_USERNAME || '').trim();
 const PROXY_PASSWORD = (process.env.PROXY_PASSWORD || '').trim();
+const TS_SOCKS5_PROXY = (process.env.TS_SOCKS5_PROXY || '').trim();
+
+let activeBridgeAddress = null;
+
+/**
+ * Starts a local TCP-to-SOCKS5 bridge so Chromium can reach a Tailscale IP
+ * (e.g. Every Proxy on 100.x.y.z:8080) through tailscaled's userspace SOCKS5 server.
+ */
+function ensureTailscaleProxyBridge(targetHostPort, socksHostPort) {
+  if (activeBridgeAddress) return Promise.resolve(activeBridgeAddress);
+
+  const [targetHost, targetPortStr] = targetHostPort.split(':');
+  const targetPort = parseInt(targetPortStr, 10) || 8080;
+  const [socksHost, socksPortStr] = socksHostPort.split(':');
+  const socksPort = parseInt(socksPortStr, 10) || 1055;
+
+  return new Promise((resolve, reject) => {
+    const server = net.createServer((clientSocket) => {
+      const upstream = net.connect({ host: socksHost, port: socksPort });
+      let stage = 'greeting';
+      let buffer = Buffer.alloc(0);
+
+      const closeBoth = () => {
+        if (!clientSocket.destroyed) clientSocket.destroy();
+        if (!upstream.destroyed) upstream.destroy();
+      };
+
+      clientSocket.on('error', closeBoth);
+      upstream.on('error', closeBoth);
+
+      upstream.on('connect', () => {
+        // SOCKS5 greeting: version 5, 1 auth method, 0x00 (no auth)
+        upstream.write(Buffer.from([0x05, 0x01, 0x00]));
+      });
+
+      upstream.on('data', (chunk) => {
+        if (stage === 'piped') return;
+        buffer = Buffer.concat([buffer, chunk]);
+
+        if (stage === 'greeting') {
+          if (buffer.length < 2) return;
+          if (buffer[0] !== 0x05 || buffer[1] !== 0x00) {
+            closeBoth();
+            return;
+          }
+          buffer = buffer.subarray(2);
+          stage = 'connect';
+
+          const isIPv4 = net.isIPv4(targetHost);
+          const portBuf = Buffer.alloc(2);
+          portBuf.writeUInt16BE(targetPort, 0);
+
+          let req;
+          if (isIPv4) {
+            const octets = targetHost.split('.').map(Number);
+            req = Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x01, ...octets]), portBuf]);
+          } else {
+            const hostBuf = Buffer.from(targetHost, 'utf8');
+            req = Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]), hostBuf, portBuf]);
+          }
+          upstream.write(req);
+        }
+
+        if (stage === 'connect') {
+          if (buffer.length < 4) return;
+          if (buffer[1] !== 0x00) {
+            closeBoth();
+            return;
+          }
+          const atyp = buffer[3];
+          let replyLen = 0;
+          if (atyp === 0x01) replyLen = 10;
+          else if (atyp === 0x04) replyLen = 22;
+          else if (atyp === 0x03) {
+            if (buffer.length < 5) return;
+            replyLen = 4 + 1 + buffer[4] + 2;
+          } else {
+            closeBoth();
+            return;
+          }
+
+          if (buffer.length < replyLen) return;
+          const extra = buffer.subarray(replyLen);
+          buffer = Buffer.alloc(0);
+          stage = 'piped';
+
+          if (extra.length > 0) clientSocket.write(extra);
+          clientSocket.pipe(upstream);
+          upstream.pipe(clientSocket);
+        }
+      });
+    });
+
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      activeBridgeAddress = `127.0.0.1:${port}`;
+      console.log(`[Tailscale] Proxy bridge listening on ${activeBridgeAddress} -> ${targetHostPort} via SOCKS5 ${socksHostPort}`);
+      resolve(activeBridgeAddress);
+    });
+  });
+}
 
 // Parse injected session variables
 let injectedLocalStorage = null;
@@ -98,8 +201,12 @@ async function launchGameSession() {
     ];
 
     if (PROXY_SERVER) {
-      console.log(`[Proxy] Routing browser traffic through proxy: ${PROXY_SERVER}`);
-      browserArgs.push(`--proxy-server=${PROXY_SERVER}`);
+      let effectiveProxy = PROXY_SERVER;
+      if (TS_SOCKS5_PROXY) {
+        effectiveProxy = await ensureTailscaleProxyBridge(PROXY_SERVER, TS_SOCKS5_PROXY);
+      }
+      console.log(`[Proxy] Routing browser traffic through proxy: ${effectiveProxy} (target: ${PROXY_SERVER})`);
+      browserArgs.push(`--proxy-server=${effectiveProxy}`);
     }
 
     const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH || puppeteer.executablePath();

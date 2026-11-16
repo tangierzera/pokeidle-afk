@@ -8,3 +8,4 @@ dist/
 desktop/node_modules/
 *.exe
 desktop/default_session.json
+pokeidle-afk-amigo/
