@@ -565,8 +565,9 @@ app.get('/remote', (req, res) => {
     </div>
   </header>
 
-  <div id="screen-wrap">
-    <img id="screen" src="" alt="Tela do Jogo PokeIdle" />
+  <div id="screen-wrap" style="min-height:400px;display:flex;align-items:center;justify-content:center;">
+    <img id="screen" src="" alt="Carregando tela do PokeIdle..." style="display:none;" />
+    <div id="screen-placeholder" style="color:#a1a1aa;font-size:0.95rem;padding:40px;text-align:center;">⏳ Conectando à tela do jogo...</div>
   </div>
 
   <div id="status-bar">
@@ -577,7 +578,7 @@ app.get('/remote', (req, res) => {
     <div style="display:flex;gap:6px;align-items:center;">
       <input id="type-input" type="text" placeholder="Digitar no jogo (ex: buscar área)..." style="background:#18181c;border:1px solid #383842;color:#fff;padding:6px 10px;border-radius:6px;font-size:0.85rem;width:220px;" />
       <button class="primary" onclick="enviarTexto()">Enviar</button>
-      <span id="stream-info" style="margin-left:8px;">Atualização: 0.6s</span>
+      <span id="stream-info" style="margin-left:8px;">Atualização: 1.5s</span>
     </div>
   </div>
 
@@ -585,6 +586,8 @@ app.get('/remote', (req, res) => {
     const urlParams = new URLSearchParams(window.location.search);
     const key = urlParams.get('key') || '';
     const img = document.getElementById('screen');
+    const placeholder = document.getElementById('screen-placeholder');
+    const statusBadge = document.getElementById('status-badge');
     const wrap = document.getElementById('screen-wrap');
     const feedback = document.getElementById('click-feedback');
     const btnStream = document.getElementById('btn-stream');
@@ -594,26 +597,49 @@ app.get('/remote', (req, res) => {
 
     let streamActive = true;
     let isFetching = false;
-    let streamIntervalMs = 600;
+    let streamIntervalMs = 1500;
     let streamTimer = null;
+    let currentObjectUrl = null;
+    btnSpeed.innerText = '🐢 Modo Econômico (1.5s)';
 
     function getScreenUrl() {
       return '/screenshot?key=' + encodeURIComponent(key) + '&_t=' + Date.now();
     }
 
-    function fetchNextFrame(force = false) {
+    async function fetchNextFrame(force = false) {
       if (!streamActive && !force) return;
       if (isFetching && !force) return;
       isFetching = true;
-      const nextImg = new Image();
-      nextImg.onload = () => {
-        img.src = nextImg.src;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(getScreenUrl(), { signal: controller.signal, cache: 'no-store' });
+        if (!res.ok) {
+          statusBadge.innerText = res.status === 503 ? 'Reiniciando...' : 'Erro ' + res.status;
+          statusBadge.style.background = '#7f1d1d';
+          if (!currentObjectUrl) {
+            placeholder.innerText = res.status === 503
+              ? '⏳ Navegador reiniciando ou carregando o jogo, aguarde alguns segundos...'
+              : '⚠️ Erro ao carregar tela (' + res.status + '). Tentando novamente...';
+          }
+          return;
+        }
+        const blob = await res.blob();
+        const nextUrl = URL.createObjectURL(blob);
+        img.src = nextUrl;
+        img.style.display = 'block';
+        placeholder.style.display = 'none';
+        if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = nextUrl;
+        statusBadge.innerText = 'Ao Vivo';
+        statusBadge.style.background = '#14532d';
+      } catch (err) {
+        statusBadge.innerText = 'Reconectando...';
+        statusBadge.style.background = '#78350f';
+      } finally {
+        clearTimeout(timeoutId);
         isFetching = false;
-      };
-      nextImg.onerror = () => {
-        isFetching = false;
-      };
-      nextImg.src = getScreenUrl();
+      }
     }
 
     function restartTimer() {
@@ -625,14 +651,14 @@ app.get('/remote', (req, res) => {
     fetchNextFrame(true);
 
     function toggleSpeed() {
-      if (streamIntervalMs === 600) {
+      if (streamIntervalMs === 800) {
         streamIntervalMs = 1500;
         btnSpeed.innerText = '🐢 Modo Econômico (1.5s)';
         streamInfo.innerText = 'Atualização: 1.5s';
       } else {
-        streamIntervalMs = 600;
-        btnSpeed.innerText = '⚡ Modo Rápido (0.6s)';
-        streamInfo.innerText = 'Atualização: 0.6s';
+        streamIntervalMs = 800;
+        btnSpeed.innerText = '⚡ Modo Rápido (0.8s)';
+        streamInfo.innerText = 'Atualização: 0.8s';
       }
       restartTimer();
     }
@@ -893,6 +919,10 @@ app.get(['/', '/health'], async (req, res) => {
   });
 });
 
+let screenshotInFlight = null;
+let lastScreenshotBuffer = null;
+let lastScreenshotAt = 0;
+
 // Diagnostic screenshot endpoint to verify game progression
 app.get('/screenshot', async (req, res) => {
   if (!ENABLE_SCREENSHOT) {
@@ -908,12 +938,32 @@ app.get('/screenshot', async (req, res) => {
   }
 
   try {
-    const rawBuffer = await page.screenshot({
-      type: 'jpeg',
-      quality: 35
-    });
+    const now = Date.now();
+    if (lastScreenshotBuffer && (now - lastScreenshotAt) < 400) {
+      res.writeHead(200, {
+        'Content-Type': 'image/jpeg',
+        'Content-Length': lastScreenshotBuffer.length,
+        'Cache-Control': 'no-cache, no-store, must-revalidate'
+      });
+      return res.end(lastScreenshotBuffer);
+    }
 
-    const binaryBuffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
+    if (!screenshotInFlight) {
+      screenshotInFlight = (async () => {
+        const rawBuffer = await page.screenshot({
+          type: 'jpeg',
+          quality: 35
+        });
+        const binaryBuffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
+        lastScreenshotBuffer = binaryBuffer;
+        lastScreenshotAt = Date.now();
+        return binaryBuffer;
+      })().finally(() => {
+        screenshotInFlight = null;
+      });
+    }
+
+    const binaryBuffer = await screenshotInFlight;
 
     res.writeHead(200, {
       'Content-Type': 'image/jpeg',
